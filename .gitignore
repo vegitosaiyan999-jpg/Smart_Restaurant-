@@ -1,0 +1,17 @@
+node_modules
+.next
+.env
+.env.*
+!.env.example
+*.log
+*.bak
+*.pem
+*.key
+.tmp
+change_password.txt
+playwright-report
+test-results
+coverage
+.DS_Store
+next-env.d.ts
+tsconfig.tsbuildinfo

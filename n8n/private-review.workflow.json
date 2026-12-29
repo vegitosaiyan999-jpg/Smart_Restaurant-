@@ -1,0 +1,141 @@
+{
+  "name": "Smart Restaurant OS — Private Review Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "private-review",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "c3d4e5f6-0001-4000-8000-000000000001",
+      "name": "Private Review Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 200],
+      "webhookId": "sro-private-review"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body ?? $input.first().json;\nconst review = body.review ?? {};\nconst restaurant = body.restaurant ?? {};\nreturn [{\n  json: {\n    event: body.event ?? 'review.private',\n    message: body.message ?? `🚨 A guest gave ${review.rating} stars. Reason: ${review.comment ?? 'no reason given'}.`,\n    rating: review.rating,\n    comment: review.comment,\n    table: review.table,\n    orderNumber: review.orderNumber,\n    restaurantName: restaurant.name,\n    ownerWhatsapp: body.recipient?.whatsapp\n  }\n}];"
+      },
+      "id": "c3d4e5f6-0002-4000-8000-000000000002",
+      "name": "Normalize Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.ownerWhatsapp, type: 'text', text: { body: $json.message } }) }}",
+        "options": {
+          "retry": {
+            "retry": {
+              "maxAttempts": 2,
+              "retryInterval": 60000
+            }
+          }
+        }
+      },
+      "id": "c3d4e5f6-0003-4000-8000-000000000003",
+      "name": "WhatsApp — Owner Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Meta Cloud API bearer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-review-alert-failed",
+              "leftValue": "={{ $json.error }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c3d4e5f6-0004-4000-8000-000000000004",
+      "name": "Alert Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: 'YOUR_OWNER_CHAT_ID', text: `Private review WhatsApp failed: ${$json.message}` }) }}",
+        "options": {}
+      },
+      "id": "c3d4e5f6-0005-4000-8000-000000000005",
+      "name": "Fallback — Telegram to Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 280]
+    },
+    {
+      "parameters": {},
+      "id": "c3d4e5f6-0006-4000-8000-000000000006",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [880, 120]
+    }
+  ],
+  "connections": {
+    "Private Review Webhook": {
+      "main": [[{ "node": "Normalize Payload", "type": "main", "index": 0 }]]
+    },
+    "Normalize Payload": {
+      "main": [[{ "node": "WhatsApp — Owner Alert", "type": "main", "index": 0 }]]
+    },
+    "WhatsApp — Owner Alert": {
+      "main": [[{ "node": "Alert Failed?", "type": "main", "index": 0 }]]
+    },
+    "Alert Failed?": {
+      "main": [
+        [{ "node": "Fallback — Telegram to Owner", "type": "main", "index": 0 }],
+        [{ "node": "Done", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "meta": {
+    "instanceId": "smart-restaurant-os",
+    "templateCredsSetupCompleted": false
+  },
+  "tags": ["smart-restaurant-os", "phase-5"],
+  "pinData": {},
+  "versionId": "1"
+}

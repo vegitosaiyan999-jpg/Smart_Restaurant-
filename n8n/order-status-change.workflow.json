@@ -1,0 +1,265 @@
+{
+  "name": "Smart Restaurant OS — Order Status Change",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order-status-change",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Order Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 300],
+      "webhookId": "sro-order-status"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize the Smart Restaurant OS order payload into fields n8n can route on.\nconst body = $input.first().json.body ?? $input.first().json;\nconst order = body.order ?? {};\nconst totals = body.totals ?? {};\nreturn [{\n  json: {\n    event: body.event ?? 'order.status_changed',\n    orderId: order.id,\n    orderNumber: order.number ?? `#${order.orderNumber ?? ''}`,\n    status: body.status,\n    statusLabel: body.statusLabel,\n    paymentStatus: body.paymentStatus,\n    paid: body.paid,\n    orderType: order.type,\n    table: order.table,\n    customerName: order.customerName,\n    customerPhone: order.customerPhone,\n    whatsappRecipient: body.whatsapp?.recipient,\n    template: body.template,\n    message: body.message,\n    subtotal: totals.subtotal,\n    tax: totals.tax,\n    delivery: totals.delivery,\n    total: totals.total,\n    currency: totals.currency ?? 'INR',\n    items: (body.items ?? []).map(i => `${i.quantity} x ${i.name}`),\n    restaurant: body.restaurant ?? {},\n    occurredAt: body.occurredAt\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Normalize Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_LIVE_ORDERS_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Spice Route — Live Orders"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Live Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Order": "={{ $json.orderNumber }}",
+            "Table": "={{ $json.table }}",
+            "Type": "={{ $json.orderType }}",
+            "Status": "={{ $json.status }}",
+            "Payment": "={{ $json.paymentStatus }}",
+            "Total": "={{ $json.total }}",
+            "Items": "={{ $json.items.join(', ') }}",
+            "Placed": "={{ $json.occurredAt }}"
+          },
+          "matchingColumns": ["Order"]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Sheet 1 — Upsert Live Order",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [440, 180],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_FULL_LOG_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Spice Route — Full Log"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Status Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $json.occurredAt }}",
+            "Order": "={{ $json.orderNumber }}",
+            "Status": "={{ $json.status }}",
+            "Payment": "={{ $json.paymentStatus }}",
+            "Total": "={{ $json.total }}",
+            "Event": "={{ $json.event }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Sheet 2 — Append Full Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [440, 420],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-message",
+              "leftValue": "={{ $json.message }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Has Customer Message?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.whatsappRecipient, type: 'template', template: { name: $json.template || 'order_confirmed', language: { code: 'en' }, components: $json.template === 'receipt' ? [{ type: 'body', parameters: [{ type: 'text', text: String($json.message) }] }] : [] } }) }}",
+        "options": {
+          "retry": {
+            "retry": {
+              "maxAttempts": 2,
+              "retryInterval": 60000
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0006-4000-8000-000000000006",
+      "name": "WhatsApp — Meta Cloud API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 220],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Meta Cloud API bearer"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-whatsapp-failed",
+              "leftValue": "={{ $json.error }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0007-4000-8000-000000000007",
+      "name": "WhatsApp Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1100, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_TELEGRAM_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: 'YOUR_OWNER_CHAT_ID', text: `WhatsApp failed for order ${$json.orderNumber}: ${$json.error?.message ?? 'unknown error'}` }) }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0008-4000-8000-000000000008",
+      "name": "Fallback — Alert Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1320, 300]
+    },
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0009-4000-8000-000000000009",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1320, 140]
+    }
+  ],
+  "connections": {
+    "Order Webhook": {
+      "main": [[{ "node": "Normalize Payload", "type": "main", "index": 0 }]]
+    },
+    "Normalize Payload": {
+      "main": [
+        [
+          { "node": "Sheet 1 — Upsert Live Order", "type": "main", "index": 0 },
+          { "node": "Sheet 2 — Append Full Log", "type": "main", "index": 0 },
+          { "node": "Has Customer Message?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Has Customer Message?": {
+      "main": [
+        [{ "node": "WhatsApp — Meta Cloud API", "type": "main", "index": 0 }],
+        [{ "node": "Done", "type": "main", "index": 0 }]
+      ]
+    },
+    "WhatsApp — Meta Cloud API": {
+      "main": [[{ "node": "WhatsApp Failed?", "type": "main", "index": 0 }]]
+    },
+    "WhatsApp Failed?": {
+      "main": [
+        [{ "node": "Fallback — Alert Owner", "type": "main", "index": 0 }],
+        [{ "node": "Done", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "meta": {
+    "instanceId": "smart-restaurant-os",
+    "templateCredsSetupCompleted": false
+  },
+  "tags": ["smart-restaurant-os", "phase-5"],
+  "pinData": {},
+  "versionId": "1"
+}
